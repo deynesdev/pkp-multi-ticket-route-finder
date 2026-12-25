@@ -53,6 +53,8 @@
   const after = el("input", { type: "time", name: "after", required: true, value: (params.get("time") || "").slice(0, 5) || "00:00" });
   const before = el("input", { type: "time", name: "before", required: true, value: "23:59" });
   const cls = el("select", { name: "class" }, el("option", { value: 2 }, "2nd"), el("option", { value: 1 }, "1st"));
+  const prefer = el("select", { name: "prefer" },
+    ...[["", "Any"], ["window", "Window"], ["middle", "Middle"], ["aisle", "Aisle"]].map(([value, text]) => el("option", { value }, text)));
   const limit = el("select", { name: "limit" }, ...[1, 3, 5, 10].map((n) => el("option", { value: n }, String(n))));
   const go = el("button", { className: "go" }, "Find seats");
   const stop = el("button", { className: "plain", type: "button", hidden: true }, "Stop");
@@ -60,7 +62,7 @@
   const form = el("form", {},
     el("div", { className: "row" }, field("From", from), field("To", to)),
     el("p", { className: "hint" }, "Type a city, such as Warszawa, to use all its stations."),
-    el("div", { className: "row" }, field("Date", date), field("Class", cls)),
+    el("div", { className: "row" }, field("Date", date), field("Class", cls), field("Preferred seat", prefer)),
     el("div", { className: "row" }, field("Leaves after", after), field("Leaves before", before), field("Trains to check", limit)),
     el("div", { className: "row" }, go, stop));
   const status = el("p", { className: "status" });
@@ -117,8 +119,9 @@
       const prev = n && plan.rides[n - 1].seat;
       let move = null;
       if (seat && prev) {
-        const where = grid.info.get(prev).wagon === seat.wagon ? "same wagon" : "different wagon";
-        move = el("span", { className: "soft" }, `Move about ${Math.round(distance(prev, r.seat))} m, ${where}. `);
+        const old = grid.info.get(prev), where = old.wagon === seat.wagon ? "same wagon" : "different wagon";
+        move = el("span", { className: "soft" }, F.sideBySide(old, seat) ? "Move to the seat next to yours. "
+          : `Move about ${Math.round(distance(prev, r.seat))} m, ${where}. `);
       }
       return el("li", {},
         `${clock(a.dep)} ${a.station.name} → ${clock(b.arr)} ${b.station.name}`,
@@ -138,6 +141,8 @@
       return el("div", { className: "train" },
         el("h3", {}, `${train.label}, ${clock(stops[best.rides[0].start].dep)}–${clock(stops[best.rides.at(-1).end].arr)}`),
         el("p", {}, summary(best, stops)),
+        grid.prefer && !changes(best) && grid.info.get(best.rides[0].seat)?.position !== grid.prefer
+          ? el("p", { className: "soft" }, `No ${grid.prefer} seat is free all the way.`) : null,
         rides(best, stops, grid, prices),
         priced ? el("p", {}, `Total ${prices.reduce((x, y) => x + y, 0).toFixed(2)} zł at full fare`) : null,
         other ? el("details", {}, el("summary", {}, `Less walking: ${summary(other, stops)}`),
@@ -154,7 +159,7 @@
     controller = new AbortController();
     go.disabled = true;
     stop.hidden = false;
-    const wanted = +cls.value, max = +limit.value, day = date.value;
+    const wanted = +cls.value, kind = prefer.value, max = +limit.value, day = date.value;
     const api = new F.Intercity({ signal: controller.signal });
     const found = [], skipped = [];
     results.replaceChildren();
@@ -175,7 +180,7 @@
         try {
           log("reading the route");
           const stops = await api.route(train, stations);
-          const result = { train, stops, ...(await F.planTrain(api, train, stops, a, b, wanted, log)) };
+          const result = { train, stops, ...(await F.planTrain(api, train, stops, a, b, wanted, kind, log)) };
           found.push(result);
           found.sort((x, y) => F.compare(x.plans[0], y.plans[0], x.stops, y.stops));
           render(found);

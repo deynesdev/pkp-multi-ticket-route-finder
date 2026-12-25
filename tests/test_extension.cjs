@@ -11,7 +11,7 @@ const routeStamp = (h, m) => `Mon Jan 05 ${h}:${m}:00 CET 2099`; // the real sit
 
 // sold[seat] = parts of the route on which it is taken; unsellable = "seat:start-end".
 // otherStation = the train leaves from a different station in the same city than the one typed in.
-function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, names = NAMES }) {
+function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, names = NAMES, kinds = {} }) {
   let n = 0;
   return (url, body) => {
     if (++n >= failAt) return null;
@@ -42,7 +42,7 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
     const [a, b] = url.split("/").slice(-2).map((v) => v - 10);
     const seats = Object.entries(sold).map(([s, legs]) => {
       const free = !legs.some((l) => l >= a && l < b) && !unsellable.includes(`${s}:${a}-${b}`);
-      return `<g aria-label="Miejsce ${s}, ${free ? "Wolne" : "Zajęte"} , klasa 2, okno, niewybrane">
+      return `<g aria-label="Miejsce ${s}, ${free ? "Wolne" : "Zajęte"} , klasa 2, ${kinds[s] || "okno"}, niewybrane">
         <image x="999" y="0"/><rect class="place-rect" x="${s * 100}" y="10"/></g>`;
     });
     return `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="100">${seats.join("")}
@@ -70,7 +70,7 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
       contentType: typeof out === "string" ? "image/svg+xml" : "application/json" });
   });
 
-  const run = async ({ from = "Warszawa Centralna", ...config }, during = async () => {}) => {
+  const run = async ({ from = "Warszawa Centralna", prefer = "Any", ...config }, during = async () => {}) => {
     const count = { sent: 0 };
     const page = await context.newPage();
     await serve(page, site(config), count);
@@ -81,6 +81,7 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
     await page.getByRole("button", { name: "Seat finder" }).click();
     await page.getByLabel("From").fill(from);
     await page.getByLabel("To", { exact: true }).fill("gdynia glowna");
+    await page.getByLabel("Preferred seat").selectOption({ label: prefer });
     await page.getByRole("button", { name: "Find seats" }).click();
     await during(page);
     await page.waitForFunction(() => {
@@ -130,6 +131,17 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
     async "one seat all the way wins"() {
       assert.match((await run({ sold: { 1: [], 2: [0] } })).text, /One seat all the way/);
     },
+    async "gives the preferred kind of seat when there is one"() {
+      const sold = { 1: [], 2: [], 3: [] }, kinds = { 2: "?rodek", 3: "korytarz" };
+      const seatFor = async (prefer, soldHere = sold) => (await run({ sold: soldHere, kinds, prefer })).text;
+      const [any, middle, aisle, none] = await Promise.all([seatFor("Any"), seatFor("Middle"), seatFor("Aisle"),
+        seatFor("Middle", { 1: [], 2: [0] })]);
+      assert.match(any, /seat 1 \(window\)/);
+      assert.match(middle, /seat 2 \(middle\)/);
+      assert.match(aisle, /seat 3 \(aisle\)/);
+      assert.doesNotMatch(aisle, /No aisle seat/);
+      assert.match(none, /No middle seat is free all the way\.\s+10:05[^]*seat 1 \(window\)/);
+    },
     async "says when a part has no seat"() {
       const { text } = await run({ sold: { 1: [1], 2: [1, 2] } });
       assert.match(text, /55 minutes without a seat/);
@@ -158,7 +170,8 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
         const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
         for (let round = 0; round < 500; round++) {
           const info = new Map(Array.from({ length: 2 + rnd(5) }, (_, i) =>
-            [`s${i}`, { wagon: 1 + rnd(3), number: i, x: rnd(2600) / 100, y: rnd(280) / 100, position: "" }]));
+            [`s${i}`, { wagon: 1 + rnd(3), number: i, x: rnd(2600) / 100, y: rnd(280) / 100, position: ["window", "aisle"][rnd(2)] }]));
+          const prefer = ["", "aisle"][rnd(2)], extra = (s) => (prefer && info.get(s).position !== prefer ? 10 : 0);
           const keys = [...info.keys()];
           const free = Array.from({ length: 1 + rnd(5) }, () => new Set(Array.from({ length: 1 + rnd(4) }, () => keys[rnd(keys.length)])));
           const d = SeatFinder.distanceIn(info);
@@ -168,13 +181,13 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
               if (k < best[0] || (k === best[0] && cost < best[1])) best = [k, cost];
               return;
             }
-            for (const s of free[leg]) walk(leg + 1, s, k + (prev && s !== prev ? 1 : 0), cost + (prev ? d(prev, s) : 0));
+            for (const s of free[leg]) walk(leg + 1, s, k + (prev && s !== prev ? 1 : 0), cost + (s === prev ? 0 : (prev ? d(prev, s) : 0) + extra(s)));
           };
           walk(0, null, 0, 0);
-          const p = SeatFinder.solve({ free, info })[0];
+          const p = SeatFinder.solve({ free, info, prefer })[0];
           const legsOk = p.rides.every((r, i) => r.start === (i ? p.rides[i - 1].end : 0)
             && free.slice(r.start, r.end).every((f) => f.has(r.seat))) && p.rides.at(-1).end === free.length;
-          if (!legsOk || p.rides.length - 1 !== best[0] || Math.abs(p.distance - best[1]) > 1e-6) return `round ${round}`;
+          if (!legsOk || p.rides.length - 1 !== best[0] || Math.abs(p.cost - best[1]) > 1e-6) return `round ${round}`;
         }
         return "all";
       });

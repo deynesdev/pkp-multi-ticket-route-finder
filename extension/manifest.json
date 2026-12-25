@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PKP seat finder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Finds a seat for the whole PKP Intercity trip, even when it takes more than one ticket.",
   "content_scripts": [
     {
