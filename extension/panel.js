@@ -34,6 +34,7 @@
     .plain { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; cursor: pointer; }
     header .plain { padding: 3px 10px; }
     :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+    .hint { margin: -4px 0 10px; font-size: 13px; color: var(--soft); }
     .status { margin: 10px 0 0; color: var(--soft); overflow-wrap: anywhere; } .status.bad { color: var(--warn); }
     .train { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
     .train p { margin: 2px 0 0; } .soft { color: var(--soft); } .warn { color: var(--warn); }
@@ -58,6 +59,7 @@
   const field = (text, input) => el("label", {}, text, input);
   const form = el("form", {},
     el("div", { className: "row" }, field("From", from), field("To", to)),
+    el("p", { className: "hint" }, "Type a city, such as Warszawa, to use all its stations."),
     el("div", { className: "row" }, field("Date", date), field("Class", cls)),
     el("div", { className: "row" }, field("Leaves after", after), field("Leaves before", before), field("Trains to check", limit)),
     el("div", { className: "row" }, go, stop));
@@ -82,7 +84,19 @@
     open.hidden = visible;
     (visible ? from : open).focus();
   };
-  open.addEventListener("click", () => show(true));
+  let loading = null;
+  const loadStations = () => (loading ||= new F.Intercity().stations().then((all) => {
+    const usable = all.filter((s) => s.city || (s.kod && s.epa));
+    list.replaceChildren(...usable.map((s) => el("option", { value: s.name })));
+    return all;
+  }, (e) => {
+    loading = null;
+    throw e;
+  }));
+  open.addEventListener("click", () => {
+    show(true);
+    loadStations().catch((e) => say(e.message, true));
+  });
   close.addEventListener("click", () => show(false));
 
   const changes = (plan) => plan.rides.length - 1;
@@ -122,7 +136,7 @@
       const [best, other] = plans;
       const priced = prices && prices.length > 1 && prices.every(Boolean);
       return el("div", { className: "train" },
-        el("h3", {}, `${train.label}, ${clock(train.dep)}–${clock(train.arr)}`),
+        el("h3", {}, `${train.label}, ${clock(stops[best.rides[0].start].dep)}–${clock(stops[best.rides.at(-1).end].arr)}`),
         el("p", {}, summary(best, stops)),
         rides(best, stops, grid, prices),
         priced ? el("p", {}, `Total ${prices.reduce((x, y) => x + y, 0).toFixed(2)} zł at full fare`) : null,
@@ -131,7 +145,6 @@
     }));
   }
 
-  let stations = null;
   let controller = null;
   stop.addEventListener("click", () => controller?.abort());
 
@@ -144,31 +157,27 @@
     const wanted = +cls.value, max = +limit.value, day = date.value;
     const api = new F.Intercity({ signal: controller.signal });
     const found = [], skipped = [];
-    const rank = (r) => [F.standingMinutes(r.plans[0], r.stops), changes(r.plans[0]), r.plans[0].distance];
     results.replaceChildren();
     try {
       say("Reading the station list…");
-      if (!stations) {
-        stations = await api.stations();
-        list.replaceChildren(...stations.map((s) => el("option", { value: s.name })));
-      }
+      const stations = await loadStations();
       const a = F.findStation(from.value, stations), b = F.findStation(to.value, stations);
       from.value = a.name;
       to.value = b.name;
       say("Looking up trains…");
-      const all = (await api.trains(a, b, day))
+      const inTime = (await api.trains(a, b, day))
         .filter((t) => clock(t.dep) >= after.value && clock(t.dep) <= before.value);
+      // PKP also returns trains from other stations in the same city.
+      const all = inTime.filter((t) => a.kods.has(t.fromKod) && b.kods.has(t.toKod));
+      const elsewhere = inTime.length - all.length;
       for (const [n, train] of all.slice(0, max).entries()) {
         const log = (m) => say(`Train ${n + 1} of ${Math.min(max, all.length)}, ${train.label}: ${m}…`);
         try {
           log("reading the route");
           const stops = await api.route(train, stations);
-          const result = { train, stops, ...(await F.planTrain(api, train, stops, wanted, log)) };
+          const result = { train, stops, ...(await F.planTrain(api, train, stops, a, b, wanted, log)) };
           found.push(result);
-          found.sort((x, y) => {
-            const p = rank(x), q = rank(y);
-            return p[0] - q[0] || p[1] - q[1] || p[2] - q[2];
-          });
+          found.sort((x, y) => F.compare(x.plans[0], y.plans[0], x.stops, y.stops));
           render(found);
           log("reading prices");
           const prices = [];
@@ -189,6 +198,10 @@
       if (!all.length) parts.push("No direct PKP Intercity train matches.");
       if (found.length) parts.push("Best option first. Pick the exact seats on PKP's seat map and buy all parts in one go.");
       if (all.length > max) parts.push(`Checked ${max} of ${all.length} trains.`);
+      if (elsewhere) {
+        parts.push(`${times(elsewhere, "more train")} from or to other stations in the same city not checked. `
+          + "Enter just the city name to include them.");
+      }
       if (skipped.length) parts.push(`Skipped: ${skipped.join("; ")}.`);
       say(parts.join(" "), !found.length);
     } catch (e) {

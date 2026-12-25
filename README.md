@@ -10,12 +10,14 @@ seat, then the fewest seat changes, then the shortest walk between seats. You bu
 2. Choose **Load unpacked** and pick the `extension` folder.
 3. Open https://ebilet.intercity.pl and press **Seat finder** in the bottom right corner.
 
-It asks PKP Intercity for nothing until you press **Find seats**, spaces requests out, and stops
+Type a city such as `Warszawa` to use all its stations, or one station to use only that one.
+
+Opening the panel loads PKP Intercity's station list; everything else waits for **Find seats**. It spaces requests out, and stops
 at the first refusal. A sold-out train can take over 100 requests. It covers direct trains and one
 traveller; walking distances between wagons are estimates.
 
-Status: in Helium the live site answers the add-on's station, train and route requests. Reading real
-seat maps has not been confirmed yet.
+Status: in Helium it has found a free seat on a real train, matching PKP Intercity's own seat map.
+Splitting a sold-out real train has not been confirmed yet.
 
 ## Command line version
 

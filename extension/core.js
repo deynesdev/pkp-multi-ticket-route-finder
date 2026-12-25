@@ -102,7 +102,7 @@ const SeatFinder = (() => {
 
   // Seats reserved for wheelchair users, carers, cyclists and parents with small children.
   const RESTRICTED = /wozk|\bozn\b|niepeln|opiekun|inwalid|rower|dzieck|wheelchair|bicycle|child/;
-  const POSITIONS = [["okno", "window"], ["korytarz", "aisle"], ["srodek", "middle"]];
+  const POSITIONS = [["okno", "window"], ["korytarz", "aisle"], ["rodek,", "middle"]]; // the site sends "?rodek";
   const num = (v) => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : null);
 
   // Map(seat -> info) for ordinary seats of the wanted class.
@@ -231,14 +231,25 @@ const SeatFinder = (() => {
     async stations() {
       const out = await this.post("Aktualizacja", "pobierzStacje");
       if (!Array.isArray(out.stacje)) throw new ApiError("no station list in the answer");
-      return out.stacje.filter((s) => s.nazwa)
-        .map((s) => ({ name: s.nazwa.trim(), kod: int(s.kod), epa: int(s.kodEPA), eva: int(s.kodEVA) }));
+      const stations = [], cities = [];
+      for (const s of out.stacje) {
+        const name = (s.nazwa || "").trim(), city = name.match(/^(.*) \(dowolna stacja\)$/);
+        const entry = { name, kod: int(s.kod), epa: int(s.kodEPA), eva: int(s.kodEVA), group: int(s.kodAglomeracji) };
+        if (city) cities.push({ ...entry, city: city[1], name: `${city[1]} (all stations)` });
+        else if (name) stations.push({ ...entry, kods: new Set([entry.kod]) });
+      }
+      // A city is worth offering only if it has a choice of stations.
+      for (const c of cities) {
+        c.kods = new Set(stations.filter((s) => c.group && s.group === c.group && s.kod && s.epa).map((s) => s.kod));
+        if (c.kods.size > 1) stations.push(c);
+      }
+      return stations;
     }
 
     async trains(a, b, date) {
       const out = await this.post("Pociagi", "wyszukajPolaczenia", {
         dataWyjazdu: `${date} 00:00:00`, dataPrzyjazdu: `${date} 23:59:59`,
-        stacjaWyjazdu: a.kod, stacjaPrzyjazdu: b.kod, stacjePrzez: [],
+        stacjaWyjazdu: a.kod || a.eva, stacjaPrzyjazdu: b.kod || b.eva, stacjePrzez: [],
         polaczeniaBezposrednie: 1, polaczeniaNajszybsze: 0, liczbaPolaczen: 0,
         liczbaPrzesiadekMax: 0, czasNaPrzesiadkeMin: 5, czasNaPrzesiadkeMax: 1440,
         kategoriePociagow: [], kodyPrzewoznikow: [], rodzajeMiejsc: [], typyMiejsc: [],
@@ -313,8 +324,31 @@ const SeatFinder = (() => {
   }
 
   // ---------------------------------------------------------------- putting it together
+  // Where several stations in a city will do, the trip may start later or end earlier within it.
+  // Returns the plans for the best such stretch; the full stretch wins ties.
+  function solveBest(grid, stops, origin, destination) {
+    const last = stops.length - 1;
+    let starts = 1, ends = 1;
+    while (starts < last && origin.kods.has(stops[starts].station.kod)) starts++;
+    while (ends < last && destination.kods.has(stops[last - ends].station.kod)) ends++;
+    let best = null;
+    for (let i = 0; i < starts; i++) {
+      for (let j = last; j > last - ends && j > i; j--) {
+        const plans = solve({ free: grid.free.slice(i, j), info: grid.info });
+        for (const p of plans) p.rides = p.rides.map((r) => ({ ...r, start: r.start + i, end: r.end + i }));
+        if (!best || compare(plans[0], best[0], stops) < 0) best = plans;
+      }
+    }
+    return best;
+  }
+
+  // Least time without a seat, then fewest changes, then least walking.
+  const compare = (p, q, stops, stopsQ = stops) => standingMinutes(p, stops) - standingMinutes(q, stopsQ)
+    || p.rides.length - q.rides.length
+    || (Math.abs(p.distance - q.distance) < 0.5 ? 0 : p.distance - q.distance);
+
   // Returns {plans, grid}. plans[0] is re-checked against real ticket-length seat maps.
-  async function planTrain(api, train, stops, cls, log = () => {}) {
+  async function planTrain(api, train, stops, origin, destination, cls, log = () => {}) {
     const legs = stops.length - 1;
     log("looking for one seat all the way");
     const info = await api.seats(train, stops[0], stops[legs], cls);
@@ -332,7 +366,7 @@ const SeatFinder = (() => {
     // A seat free on each part might still not be sold for the longer stretch, so ask.
     const confirmed = new Set();
     for (let round = 0; round < 20; round++) {
-      const plans = solve(grid);
+      const plans = solveBest(grid, stops, origin, destination);
       let bad = null;
       for (const r of plans[0].rides) {
         const id = `${r.seat}:${r.start}-${r.end}`;
@@ -357,10 +391,12 @@ const SeatFinder = (() => {
     if (!words.length) throw new ApiError("Enter both stations.");
     const exact = stations.find((s) => plain(s.name) === plain(query).trim());
     if (exact) return exact;
+    const city = stations.find((s) => s.city && plain(s.city) === plain(query).trim());
+    if (city) return city;
     const hits = stations.filter((s) => {
       // "Warszawa Centralna" should find "Warszawa Centr."
       const name = plain(s.name).match(/[\p{L}\p{N}]+/gu) || [];
-      return s.kod && s.epa && name.length >= words.length
+      return !s.city && s.kod && s.epa && name.length >= words.length
         && words.every((w, i) => name[i].startsWith(w) || (name[i].length >= 2 && w.startsWith(name[i])));
     });
     if (hits.length === 1) return hits[0];
@@ -378,6 +414,6 @@ const SeatFinder = (() => {
       time: from.dep.slice(11, 16), polbez: 1, ticket100: 1010 });
   }
 
-  return { ApiError, Blocked, Stopped, Intercity, solve, distanceIn, parseWagon, planTrain,
+  return { ApiError, Blocked, Stopped, Intercity, solve, distanceIn, parseWagon, planTrain, compare,
     findStation, standingMinutes, bookingLink };
 })();

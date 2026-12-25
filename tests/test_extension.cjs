@@ -11,15 +11,18 @@ const routeStamp = (h, m) => `Mon Jan 05 ${h}:${m}:00 CET 2099`; // the real sit
 
 // sold[seat] = parts of the route on which it is taken; unsellable = "seat:start-end".
 // otherStation = the train leaves from a different station in the same city than the one typed in.
-function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }) {
+function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, names = NAMES }) {
   let n = 0;
   return (url, body) => {
     if (++n >= failAt) return null;
     switch (body?.metoda) {
       case "pobierzStacje":
-        return { stacje: [...NAMES.map((nazwa, i) => ({ nazwa: otherStation && !i ? "Warszawa Wsch." : nazwa,
-          kod: i + 1, kodEPA: 10 + i, kodEVA: 20 + i })),
-        ...(otherStation ? [{ nazwa: NAMES[0], kod: 50, kodEPA: 51, kodEVA: 52 }] : [])] };
+        return { stacje: [
+          ...names.map((nazwa, i) => ({ nazwa: otherStation && !i ? "Warszawa Wsch." : nazwa,
+            kod: i + 1, kodEPA: 10 + i, kodEVA: 20 + i })),
+          ...(otherStation ? [{ nazwa: names[0], kod: 50, kodEPA: 51, kodEVA: 52 }] : []),
+          { nazwa: "Warszawa (dowolna stacja)", kod: 0, kodEPA: 0, kodEVA: 5196003 },
+        ].map((s) => ({ ...s, kodAglomeracji: s.nazwa.startsWith("Warszawa") ? 23 : 0 })) };
       case "wyszukajPolaczenia":
         return { polaczenia: [{ pociagi: [{ kategoriaPociagu: "IC", nrPociagu: 5300, nazwaPociagu: "TEST",
           stacjaWyjazdu: 1, stacjaPrzyjazdu: 4,
@@ -27,7 +30,7 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }
       case "pobierzTrasePrzejazdu":
         // As on the real site: an empty route unless the train stops at both stations.
         if (body.stacjaWyjazdu !== "20" || body.stacjaPrzyjazdu !== "23") return { trasePrzejezdu: { trasaPrzejazdu: [] } };
-        return { trasePrzejezdu: { trasaPrzejazdu: NAMES.map((nazwaStacji, i) => ({ stacja: 20 + i,
+        return { trasePrzejezdu: { trasaPrzejazdu: names.map((nazwaStacji, i) => ({ stacja: 20 + i,
           nazwaStacji,
           dozwoloneWsiadanie: true, dozwoloneWysiadanie: true,
           dataPrzyjazdu: routeStamp(10 + i, "00"), dataWyjazdu: i === 3 ? "" : routeStamp(10 + i, "05") })) } };
@@ -67,16 +70,16 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }
       contentType: typeof out === "string" ? "image/svg+xml" : "application/json" });
   });
 
-  const run = async (config, during = async () => {}) => {
+  const run = async ({ from = "Warszawa Centralna", ...config }, during = async () => {}) => {
     const count = { sent: 0 };
     const page = await context.newPage();
     await serve(page, site(config), count);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto("https://ebilet.intercity.pl/wyszukiwanie?dwyj=2099-01-05&time=09:00");
+    assert.equal(count.sent, 0, "nothing is requested before the panel is opened");
     await page.getByRole("button", { name: "Seat finder" }).click();
-    assert.equal(count.sent, 0, "nothing is requested before the user asks");
-    await page.getByLabel("From").fill("Warszawa Centralna");
+    await page.getByLabel("From").fill(from);
     await page.getByLabel("To", { exact: true }).fill("gdynia glowna");
     await page.getByRole("button", { name: "Find seats" }).click();
     await during(page);
@@ -106,8 +109,20 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }
       assert.match(text, /Iława Gł\. → 13:00 Gdynia Gł\.\s+Wagon 7, seat 2/);
     },
     async "handles a train from another station in the same city"() {
-      const { text } = await run({ sold: { 1: [2], 2: [0] }, otherStation: true });
+      const { text } = await run({ sold: { 1: [2], 2: [0] }, from: "Warszawa", otherStation: true });
       assert.match(text, /10:05 Warszawa Wsch\. → 12:00 Tczew\s+Wagon 7, seat 1/);
+    },
+    async "one station means only that station"() {
+      const { text } = await run({ sold: { 1: [], 2: [] }, otherStation: true });
+      assert.match(text, /No direct PKP Intercity train matches\. 1 more train from or to other stations/);
+    },
+    async "a city may be left from whichever station gives a seat"() {
+      const names = ["Warszawa Centr.", "Warszawa Wsch.", "Tczew", "Gdynia Gł."];
+      const sold = { 1: [0], 2: [0, 1, 2] };
+      const [city, station] = await Promise.all([run({ from: "warszawa", names, sold }), run({ names, sold })]);
+      assert.equal(await city.page.getByLabel("From").inputValue(), "Warszawa (all stations)");
+      assert.match(city.text, /TEST, 11:05–13:00\s+One seat all the way\s+11:05 Warszawa Wsch\. → 13:00 Gdynia/);
+      assert.match(station.text, /55 minutes without a seat/);
     },
     async "one seat all the way wins"() {
       assert.match((await run({ sold: { 1: [], 2: [0] } })).text, /One seat all the way/);
@@ -119,7 +134,7 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }
     },
     async "stops at the first refusal"() {
       const { text, requests: sent } = await run({ sold: { 1: [2], 2: [0] }, failAt: 6 });
-      assert.match(text, /did not answer request 6/);
+      assert.match(text, /did not answer request 5/);
       assert.equal(sent, 6);
     },
     async "Stop ends the search"() {
