@@ -13,11 +13,11 @@ seat, then the fewest seat changes, then the shortest walk between seats. You bu
 Type a city such as `Warszawa` to use all its stations, or one station to use only that one.
 
 Opening the panel loads PKP Intercity's station list; everything else waits for **Find seats**. It spaces requests out, and stops
-at the first refusal. A sold-out train can take over 100 requests. It covers direct trains and one
+at the first refusal. A sold-out train can take about 200 requests and a minute and a half. It covers direct trains and one
 traveller; walking distances between wagons are estimates.
 
-Status: in Helium it has found a free seat on a real train, matching PKP Intercity's own seat map.
-Splitting a sold-out real train has not been confirmed yet.
+Status: works on the live site in Helium, both for a single seat and for splitting a train with no
+seat free all the way (December 2026). It relies on PKP Intercity's undocumented site data, so it can break.
 
 ## Command line version
 
