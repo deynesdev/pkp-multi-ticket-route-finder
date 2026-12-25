@@ -7,6 +7,7 @@ const { chromium } = require("playwright");
 const EXT = path.join(__dirname, "..", "extension");
 const NAMES = ["Warszawa Centr.", "Iława Gł.", "Tczew", "Gdynia Gł."];
 const stamp = (h, m) => `2099-01-05 ${h}:${m}:00`;
+const routeStamp = (h, m) => `Mon Jan 05 ${h}:${m}:00 CET 2099`; // the real site's route format
 
 // sold[seat] = parts of the route on which it is taken; unsellable = "seat:start-end".
 // otherStation = the train leaves from a different station in the same city than the one typed in.
@@ -29,11 +30,12 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }
         return { trasePrzejezdu: { trasaPrzejazdu: NAMES.map((nazwaStacji, i) => ({ stacja: 20 + i,
           nazwaStacji,
           dozwoloneWsiadanie: true, dozwoloneWysiadanie: true,
-          dataPrzyjazdu: stamp(10 + i, "00"), dataWyjazdu: stamp(10 + i, "05") })) } };
+          dataPrzyjazdu: routeStamp(10 + i, "00"), dataWyjazdu: i === 3 ? "" : routeStamp(10 + i, "05") })) } };
       case "sprawdzCenyLite":
         return { cenyPolaczen: [{ ceny: [{ klasa: 2, cena: 4900 }] }] };
     }
     if (url.includes("/sklad/")) return { wagony: [7], klasa1: [], klasa2: [7], wagonySchemat: { 7: "A,B" } };
+    assert.match(url, /\/20990105\d{4}\/20990105\d{4}\//);
     const [a, b] = url.split("/").slice(-2).map((v) => v - 10);
     const seats = Object.entries(sold).map(([s, legs]) => {
       const free = !legs.some((l) => l >= a && l < b) && !unsellable.includes(`${s}:${a}-${b}`);

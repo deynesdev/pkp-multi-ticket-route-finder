@@ -161,6 +161,15 @@ const SeatFinder = (() => {
   }
 
   // ---------------------------------------------------------------- PKP Intercity
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // Routes give "Mon Dec 28 08:54:00 CET 2026" where trains give "2026-12-28 08:54:00".
+  // Keep the station's own clock time whatever the time zone of this computer.
+  function stampOf(text) {
+    const m = (text || "").match(/^\w{3} (\w{3}) +(\d+) (\d\d:\d\d:\d\d) \S+ (\d{4})$/);
+    if (m) return `${m[4]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")} ${m[3]}`;
+    if (text && !/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(text)) throw new ApiError(`unknown time format: ${text}`);
+    return (text || "").replace("T", " ");
+  }
   const compact = (stamp) => stamp.replace(/\D/g, "").slice(0, 12);
   const int = (v) => parseInt(v, 10) || 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -256,7 +265,7 @@ const SeatFinder = (() => {
       let stops = [];
       for (const r of out.trasePrzejezdu?.trasaPrzejazdu || []) {
         const station = byEva.get(int(r.stacja)) || byName.get(plain(r.nazwaStacji || ""));
-        const stop = { station, arr: r.dataPrzyjazdu, dep: r.dataWyjazdu };
+        const stop = { station, arr: stampOf(r.dataPrzyjazdu), dep: stampOf(r.dataWyjazdu) };
         if (station === a) stops = [stop];
         else if (station === b && stops.length) return [...stops, stop];
         else if (stops.length && station?.epa && r.dozwoloneWsiadanie && r.dozwoloneWysiadanie && stop.arr && stop.dep) {
