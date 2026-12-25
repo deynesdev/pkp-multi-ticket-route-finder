@@ -8,6 +8,7 @@ const SeatFinder = (() => {
   const WAGON_LENGTH_M = 26;
   const WAGON_WIDTH_M = 2.8;
   const REROUTE_MIN_SAVING_M = 5; // an extra change is only worth showing if it saves this much
+  const PREFERENCE_WORTH_M = 10; // extra walking accepted to get the preferred kind of seat
 
   class ApiError extends Error {}
   class Blocked extends ApiError {} // the site refused us: stop, don't push
@@ -15,7 +16,8 @@ const SeatFinder = (() => {
 
   // ---------------------------------------------------------------- planning
   // A seat is the string "wagon/number". A grid is
-  // {free: [Set(seat) per leg], info: Map(seat -> {wagon, number, free, x, y, position})}.
+  // {free: [Set(seat) per leg], info: Map(seat -> {wagon, number, free, x, y, position}),
+  //  prefer: "window", "middle", "aisle" or "" for no preference}.
 
   function distanceIn(info) {
     // Sorted wagon numbers stand in for coupling order; the site shows no other order.
@@ -27,11 +29,18 @@ const SeatFinder = (() => {
     };
   }
 
+  // Seats side by side, such as 35 and 37. Goes by the seat map, as numbering differs between wagons.
+  function sideBySide(a, b) {
+    return a.wagon === b.wagon && Math.abs(a.x - b.x) < 0.3 && Math.abs(a.y - b.y) < 0.8;
+  }
+
   // Best plan for each useful number of changes over legs [start, end), fewest first.
   // Distance is a metric, so leaving a seat before it is taken never helps: moves are only
-  // tried from seats that stop being free.
+  // tried from seats that stop being free. Taking a seat of another kind than the preferred one
+  // costs a fixed amount on top, which doesn't change that.
   function solveRun(grid, distance, start, end) {
-    const layers = [new Map([[0, new Map([...grid.free[start]].map((s) => [s, [0, null]]))]])];
+    const extra = (s) => (grid.prefer && grid.info.get(s).position !== grid.prefer ? PREFERENCE_WORTH_M : 0);
+    const layers = [new Map([[0, new Map([...grid.free[start]].map((s) => [s, [extra(s), null]]))]])];
     for (let leg = start + 1; leg < end; leg++) {
       const now = grid.free[leg], layer = new Map();
       const slot = (k) => layer.get(k) || layer.set(k, new Map()).get(k);
@@ -42,7 +51,7 @@ const SeatFinder = (() => {
       for (const [k, seats] of layers.at(-1)) {
         for (const [s, [cost]] of seats) {
           if (now.has(s)) offer(k, s, cost, s);
-          else for (const t of now) offer(k + 1, t, cost + distance(s, t), s);
+          else for (const t of now) offer(k + 1, t, cost + distance(s, t) + extra(t), s);
         }
       }
       layers.push(layer);
@@ -57,7 +66,6 @@ const SeatFinder = (() => {
     const plans = [];
     for (const k of [...layers.at(-1).keys()].sort((a, b) => a - b)) {
       let [seat, [cost]] = [...layers.at(-1).get(k)].reduce((a, b) => (better(b, a) < 0 ? b : a));
-      if (plans.length && cost >= plans.at(-1).distance - REROUTE_MIN_SAVING_M) continue;
       const rides = [];
       let rideEnd = end, changes = k;
       for (let leg = end - 1; leg >= start; leg--) {
@@ -69,26 +77,28 @@ const SeatFinder = (() => {
           changes--;
         }
       }
-      plans.push({ rides, distance: cost });
+      const walk = rides.slice(1).reduce((sum, r, i) => sum + distance(rides[i].seat, r.seat), 0);
+      if (!plans.length || walk < plans.at(-1).distance - REROUTE_MIN_SAVING_M) plans.push({ rides, distance: walk, cost });
     }
     return plans;
   }
 
+  // Each plan has its walking distance, and its cost: the distance plus what missed preferences add.
   // plans[0] has the fewest changes; later ones trade extra changes for less walking.
   // Legs with no free seat at all become rides with seat null.
   function solve(grid) {
     const distance = distanceIn(grid.info), n = grid.free.length;
-    let combos = [{ rides: [], distance: 0 }];
+    let combos = [{ rides: [], distance: 0, cost: 0 }];
     for (let i = 0, j; i < n; i = j) {
       j = i + 1;
       while (j < n && !grid.free[j].size === !grid.free[i].size) j++;
       const options = grid.free[i].size
         ? solveRun(grid, distance, i, j)
-        : [{ rides: [{ start: i, end: j, seat: null }], distance: 0 }];
+        : [{ rides: [{ start: i, end: j, seat: null }], distance: 0, cost: 0 }];
       combos = combos.flatMap((c) =>
-        options.map((o) => ({ rides: [...c.rides, ...o.rides], distance: c.distance + o.distance })));
+        options.map((o) => ({ rides: [...c.rides, ...o.rides], distance: c.distance + o.distance, cost: c.cost + o.cost })));
     }
-    combos.sort((a, b) => a.rides.length - b.rides.length || a.distance - b.distance);
+    combos.sort((a, b) => a.rides.length - b.rides.length || a.cost - b.cost);
     const front = [];
     for (const p of combos) {
       if (!front.length || p.distance < front.at(-1).distance - REROUTE_MIN_SAVING_M) front.push(p);
@@ -334,7 +344,7 @@ const SeatFinder = (() => {
     let best = null;
     for (let i = 0; i < starts; i++) {
       for (let j = last; j > last - ends && j > i; j--) {
-        const plans = solve({ free: grid.free.slice(i, j), info: grid.info });
+        const plans = solve({ ...grid, free: grid.free.slice(i, j) });
         for (const p of plans) p.rides = p.rides.map((r) => ({ ...r, start: r.start + i, end: r.end + i }));
         if (!best || compare(plans[0], best[0], stops) < 0) best = plans;
       }
@@ -342,18 +352,18 @@ const SeatFinder = (() => {
     return best;
   }
 
-  // Least time without a seat, then fewest changes, then least walking.
+  // Least time without a seat, then fewest changes, then least walking with preferences counted in.
   const compare = (p, q, stops, stopsQ = stops) => standingMinutes(p, stops) - standingMinutes(q, stopsQ)
     || p.rides.length - q.rides.length
-    || (Math.abs(p.distance - q.distance) < 0.5 ? 0 : p.distance - q.distance);
+    || (Math.abs(p.cost - q.cost) < 0.5 ? 0 : p.cost - q.cost);
 
   // Returns {plans, grid}. plans[0] is re-checked against real ticket-length seat maps.
-  async function planTrain(api, train, stops, origin, destination, cls, log = () => {}) {
+  async function planTrain(api, train, stops, origin, destination, cls, prefer, log = () => {}) {
     const legs = stops.length - 1;
     log("looking for one seat all the way");
     const info = await api.seats(train, stops[0], stops[legs], cls);
     const freeIn = (seats) => new Set([...seats].filter(([, i]) => i.free).map(([s]) => s));
-    const grid = { free: Array(legs).fill(freeIn(info)), info };
+    const grid = { free: Array(legs).fill(freeIn(info)), info, prefer };
     if (grid.free[0].size) return { plans: solve(grid), grid };
     grid.free = [];
     for (let n = 0; n < legs; n++) {
@@ -414,6 +424,6 @@ const SeatFinder = (() => {
       time: from.dep.slice(11, 16), polbez: 1, ticket100: 1010 });
   }
 
-  return { ApiError, Blocked, Stopped, Intercity, solve, distanceIn, parseWagon, planTrain, compare,
+  return { ApiError, Blocked, Stopped, Intercity, solve, distanceIn, sideBySide, parseWagon, planTrain, compare,
     findStation, standingMinutes, bookingLink };
 })();

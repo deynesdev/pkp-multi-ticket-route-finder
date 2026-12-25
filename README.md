@@ -68,6 +68,7 @@ PKP Seat Finder reads the seat map of every part of the route and works out whic
 |---|---|
 | 🎯 **Checks every combination** | It does not just take the longest ticket and repeat. It finds the best chain of seats over the whole route. |
 | 🪑 **Least moving around** | First the least time without a seat, then the fewest seat changes, then the shortest walk between seats. |
+| 💺 **Your kind of seat** | Prefer a window, middle or aisle seat, and you get one if it is free. It never costs you an extra seat change. |
 | 🏙️ **Whole cities** | Type `Warszawa` to use all its stations. The trip may start or end at whichever one gets you a better seat. |
 | ✅ **Double-checked** | Each longer ticket in the best plan is looked up again as one ticket, because a seat free on each part is not always sold for the whole stretch. |
 | ♿ **Leaves reserved seats alone** | Seats for wheelchair users, carers, cyclists and parents with small children are never suggested. |
@@ -115,8 +116,9 @@ Keep the folder: the browser loads the add-on from it each time.
 
 1. Open [ebilet.intercity.pl](https://ebilet.intercity.pl) and press **Seat finder** in the bottom right corner.
 2. Enter the stations, date and times. A city name uses all its stations; a station name uses only that one.
-3. Press **Find seats**. Start with one train, as a sold-out one can take a minute and a half.
-4. Open each ticket from the list, pick the exact wagon and seat on PKP Intercity's seat map, and pay there.
+3. Choose a **Preferred seat** if you care: window, middle or aisle. Middle seats exist only where three sit side by side. On a split trip, a preferred seat is worth up to about 10 m of extra walking.
+4. Press **Find seats**. Start with one train, as a sold-out one can take a minute and a half.
+5. Open each ticket from the list, pick the exact wagon and seat on PKP Intercity's seat map, and pay there.
 
 ## Troubleshooting
 
