@@ -237,12 +237,16 @@ const SeatFinder = (() => {
       });
       return (out.polaczenia || []).filter((c) => c.pociagi.length === 1).map(({ pociagi: [t] }) => ({
         category: t.kategoriaPociagu, number: int(t.nrPociagu), dep: t.dataWyjazdu, arr: t.dataPrzyjazdu,
+        // The search covers the whole city, so these can differ from the stations asked for.
+        fromKod: int(t.stacjaWyjazdu), toKod: int(t.stacjaPrzyjazdu),
         label: [t.kategoriaPociagu, t.nrPociagu, t.nazwaPociagu].filter(Boolean).join(" "),
       }));
     }
 
-    // Stops from a to b where a ticket may start or end.
-    async route(train, a, b, stations) {
+    // Stops of this train, from where it is boarded to where it is left, at which a ticket may start or end.
+    async route(train, stations) {
+      const a = stations.find((s) => s.kod === train.fromKod), b = stations.find((s) => s.kod === train.toKod);
+      if (!a || !b) throw new ApiError(`${train.label}: its stations are not on the station list`);
       const out = await this.post("Pociagi", "pobierzTrasePrzejazdu", {
         dataWyjazdu: train.dep.replace(" ", "T"), stacjaWyjazdu: String(a.eva),
         stacjaPrzyjazdu: String(b.eva), numerPociagu: train.number,

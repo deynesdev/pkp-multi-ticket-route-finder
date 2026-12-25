@@ -9,18 +9,25 @@ const NAMES = ["Warszawa Centr.", "Iława Gł.", "Tczew", "Gdynia Gł."];
 const stamp = (h, m) => `2099-01-05 ${h}:${m}:00`;
 
 // sold[seat] = parts of the route on which it is taken; unsellable = "seat:start-end".
-function site({ sold, unsellable = [], failAt = Infinity }) {
+// otherStation = the train leaves from a different station in the same city than the one typed in.
+function site({ sold, unsellable = [], failAt = Infinity, otherStation = false }) {
   let n = 0;
   return (url, body) => {
     if (++n >= failAt) return null;
     switch (body?.metoda) {
       case "pobierzStacje":
-        return { stacje: NAMES.map((nazwa, i) => ({ nazwa, kod: i + 1, kodEPA: 10 + i, kodEVA: 20 + i })) };
+        return { stacje: [...NAMES.map((nazwa, i) => ({ nazwa: otherStation && !i ? "Warszawa Wsch." : nazwa,
+          kod: i + 1, kodEPA: 10 + i, kodEVA: 20 + i })),
+        ...(otherStation ? [{ nazwa: NAMES[0], kod: 50, kodEPA: 51, kodEVA: 52 }] : [])] };
       case "wyszukajPolaczenia":
         return { polaczenia: [{ pociagi: [{ kategoriaPociagu: "IC", nrPociagu: 5300, nazwaPociagu: "TEST",
+          stacjaWyjazdu: 1, stacjaPrzyjazdu: 4,
           dataWyjazdu: stamp(10, "05"), dataPrzyjazdu: stamp(13, "00") }] }] };
       case "pobierzTrasePrzejazdu":
-        return { trasePrzejezdu: { trasaPrzejazdu: NAMES.map((nazwaStacji, i) => ({ stacja: 20 + i, nazwaStacji,
+        // As on the real site: an empty route unless the train stops at both stations.
+        if (body.stacjaWyjazdu !== "20" || body.stacjaPrzyjazdu !== "23") return { trasePrzejezdu: { trasaPrzejazdu: [] } };
+        return { trasePrzejezdu: { trasaPrzejazdu: NAMES.map((nazwaStacji, i) => ({ stacja: 20 + i,
+          nazwaStacji,
           dozwoloneWsiadanie: true, dozwoloneWysiadanie: true,
           dataPrzyjazdu: stamp(10 + i, "00"), dataWyjazdu: stamp(10 + i, "05") })) } };
       case "sprawdzCenyLite":
@@ -95,6 +102,10 @@ function site({ sold, unsellable = [], failAt = Infinity }) {
       const { text } = await run({ sold: { 1: [2], 2: [0], 3: [1, 2] }, unsellable: ["1:0-2"] });
       assert.match(text, /→ 11:00 Iława Gł\.\s+Wagon 7, seat 3/);
       assert.match(text, /Iława Gł\. → 13:00 Gdynia Gł\.\s+Wagon 7, seat 2/);
+    },
+    async "handles a train from another station in the same city"() {
+      const { text } = await run({ sold: { 1: [2], 2: [0] }, otherStation: true });
+      assert.match(text, /10:05 Warszawa Wsch\. → 12:00 Tczew\s+Wagon 7, seat 1/);
     },
     async "one seat all the way wins"() {
       assert.match((await run({ sold: { 1: [], 2: [0] } })).text, /One seat all the way/);

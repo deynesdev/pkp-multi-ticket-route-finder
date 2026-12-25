@@ -14,7 +14,8 @@ It asks PKP Intercity for nothing until you press **Find seats**, spaces request
 at the first refusal. A sold-out train can take over 100 requests. It covers direct trains and one
 traveller; walking distances between wagons are estimates.
 
-Status: tested only against a stand-in for PKP's site, not yet on a real train.
+Status: in Helium the live site answers the add-on's station, train and route requests. Reading real
+seat maps has not been confirmed yet.
 
 ## Command line version
 

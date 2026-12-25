@@ -162,7 +162,7 @@
         const log = (m) => say(`Train ${n + 1} of ${Math.min(max, all.length)}, ${train.label}: ${m}…`);
         try {
           log("reading the route");
-          const stops = await api.route(train, a, b, stations);
+          const stops = await api.route(train, stations);
           const result = { train, stops, ...(await F.planTrain(api, train, stops, wanted, log)) };
           found.push(result);
           found.sort((x, y) => {
