@@ -1,5 +1,5 @@
 // Loads the real extension into Chromium against a stand-in for PKP Intercity.
-//   node tests/test_extension.cjs [screenshot.png]      (needs Playwright)
+//   node tests/test_extension.cjs [folder for panel pictures]      (needs Playwright)
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
@@ -101,7 +101,10 @@ function site({ sold, unsellable = [], failAt = Infinity, otherStation = false, 
       assert.match(text, /Total 98\.00 zł/);
       const link = new URL(await page.getByRole("link", { name: "Open this ticket" }).nth(1).getAttribute("href"));
       assert.deepEqual([link.searchParams.get("swyj"), link.searchParams.get("sprzy")], ["3", "4"]);
-      if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
+      for (const colorScheme of process.argv[2] ? ["light", "dark"] : []) {
+        await page.emulateMedia({ colorScheme });
+        await page.locator(".panel").screenshot({ path: path.join(process.argv[2], `panel-${colorScheme}.png`), omitBackground: true });
+      }
     },
     async "replans when the longer ticket is not sold"() {
       const { text } = await run({ sold: { 1: [2], 2: [0], 3: [1, 2] }, unsellable: ["1:0-2"] });
